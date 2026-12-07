@@ -396,18 +396,18 @@ To enable automatic Docker image pushing, you need to configure the following se
 
 1. Go to your repository on GitHub
 2. Navigate to **Settings** → **Secrets and variables** → **Actions**
-3. Add the following secrets:
-   - `DOCKER_HUB_USERNAME`: Your Docker Hub username
-   - `DOCKER_HUB_TOKEN`: Your Docker Hub access token (not your password)
+3. Configure the following secrets (inherited from organization secrets or set at repository level):
+   - `DOCKERHUB_USERNAME`: Docker Hub username or organization namespace
+   - `DOCKERHUB_TOKEN`: Docker Hub access token (not your password)
 
 To create a Docker Hub access token:
 1. Log in to [Docker Hub](https://hub.docker.com/)
-2. Go to **Account Settings** → **Security**
+2. Go to **Account Settings** → **Security** (or organization **Access tokens**)
 3. Click **New Access Token**
 4. Give it a name (e.g., "GitHub Actions") and set appropriate permissions
-5. Copy the token and add it as `DOCKER_HUB_TOKEN` secret in GitHub
+5. Copy the token and add it as `DOCKERHUB_TOKEN` secret in GitHub
 
-The Docker image will be pushed to: `{DOCKER_HUB_USERNAME}/faucet:latest` and `{DOCKER_HUB_USERNAME}/faucet:latest-{commit_sha}`
+The Docker image will be pushed to: `steemit/faucet:latest` and `steemit/faucet:latest-{commit_sha}`
 
 ## Testing
 

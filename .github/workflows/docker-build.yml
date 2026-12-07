@@ -19,8 +19,8 @@ jobs:
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       
       - name: Get short commit SHA
         id: commit
@@ -41,7 +41,7 @@ jobs:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
-          # cache-from: type=registry,ref=${{ secrets.DOCKER_HUB_USERNAME }}/faucet:latest
+          # cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/faucet:latest
           cache-to: type=inline
       
       - name: Display Docker image tags
