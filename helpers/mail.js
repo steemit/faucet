@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import { readFileSync } from 'fs';
+import { readFile } from 'fs/promises';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { getEnv, getDirnameByUrl } from './common.js';
 import { getLogChild } from './logger.js';
@@ -64,19 +65,106 @@ export function resolveMailTransport(env = process.env) {
 }
 
 /**
+ * Credential fields the file-based provider requires. Only the field NAMES
+ * may ever appear in errors or logs, never their values.
+ */
+const CREDENTIAL_FILE_FIELDS = [
+  'AccessKeyId',
+  'SecretAccessKey',
+  'SessionToken',
+  'Expiration',
+];
+
+/**
+ * Build an SDK credentials provider that reads short-lived SES credentials
+ * from a JSON file (the host-side refresher writes it, the container mounts
+ * it read-only; IN-1837 / IMDSv2 hop=1 rollout).
+ *
+ * Expected file schema (same shape the AWS CLI `credential_process` uses):
+ *   {"Version":1,"AccessKeyId":"ASIA...","SecretAccessKey":"...",
+ *    "SessionToken":"...","Expiration":"2026-12-22T12:00:00Z"}
+ *
+ * The file is re-read on every call: SDK v3 memoizes the returned credentials
+ * and re-invokes the provider ~5 minutes before `expiration`, at which point
+ * the refresher's atomically replaced file is picked up — no restart needed.
+ * The provider deliberately does NOT cache: within the SDK's 5-minute
+ * refresh window it is called per request and must hand back whatever the
+ * file currently holds.
+ *
+ * Error messages carry the path and field names only, never file contents.
+ */
+export function createJsonFileCredentialsProvider(filePath) {
+  return async () => {
+    let raw;
+    try {
+      raw = await readFile(filePath, 'utf8');
+    } catch (err) {
+      throw new Error(
+        `SES credentials file ${filePath} could not be read (${
+          (err && err.code) || 'unknown error'
+        })`
+      );
+    }
+
+    let doc;
+    try {
+      doc = JSON.parse(raw);
+    } catch {
+      throw new Error(`SES credentials file ${filePath} is not valid JSON`);
+    }
+
+    const missing = CREDENTIAL_FILE_FIELDS.filter((field) => !doc[field]);
+    if (missing.length > 0) {
+      throw new Error(
+        `SES credentials file ${filePath} is missing fields: ${missing.join(
+          ', '
+        )}`
+      );
+    }
+
+    const expiration = new Date(doc.Expiration);
+    if (Number.isNaN(expiration.getTime())) {
+      throw new Error(
+        `SES credentials file ${filePath} has an invalid Expiration`
+      );
+    }
+    if (expiration.getTime() <= Date.now()) {
+      throw new Error(
+        `SES credentials file ${filePath} has an expired Expiration`
+      );
+    }
+
+    return {
+      accessKeyId: doc.AccessKeyId,
+      secretAccessKey: doc.SecretAccessKey,
+      sessionToken: doc.SessionToken,
+      expiration,
+    };
+  };
+}
+
+/**
  * Build a SESv2-backed mail transport.
  *
  * - Sends via the SESv2 `SendEmail` API with "Simple" content (subject +
  *   text/html body). This is covered by the `ses:SendEmail` IAM action.
  *   A raw/MIME send (e.g. nodemailer's built-in SES transport) authorizes
  *   against `ses:SendRawEmail`, which the instance role does not have.
- * - Credentials come from the SDK default chain (EC2 instance role).
- *   Static AWS keys must never be configured for this app.
+ * - Credentials come from the SDK default chain (EC2 instance role), or from
+ *   AWS_SES_CREDENTIALS_FILE when set (host-refreshed JSON file with STS
+ *   credentials + Expiration, re-read before expiry). Static AWS keys must
+ *   never be configured for this app.
  * - Region defaults to us-east-1 and can be overridden with AWS_REGION.
  */
 export function createSesTransport({ env = process.env, sesClient } = {}) {
   const region = env.AWS_REGION || DEFAULT_SES_REGION;
-  const client = sesClient || new SESv2Client({ region });
+  const credentialsFile = env.AWS_SES_CREDENTIALS_FILE;
+  const clientOptions = { region };
+  if (credentialsFile) {
+    clientOptions.credentials =
+      createJsonFileCredentialsProvider(credentialsFile);
+  }
+  const client = sesClient || new SESv2Client(clientOptions);
   const from = env.MAIL_FROM || env.SMTP_FROM;
   if (!from) {
     throw new Error('Missing MAIL_FROM env var for the SES transport');
@@ -87,7 +175,10 @@ export function createSesTransport({ env = process.env, sesClient } = {}) {
         'the SDK will prefer these static credentials over the EC2 instance role.'
     );
   }
-  logger.info({ region }, 'Mail transport: ses');
+  logger.info(
+    credentialsFile ? { region, credentialsFile } : { region },
+    'Mail transport: ses'
+  );
   return {
     kind: 'ses',
     region,
