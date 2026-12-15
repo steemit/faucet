@@ -1,4 +1,7 @@
-import { jest, beforeEach } from '@jest/globals';
+import { jest, beforeEach, afterEach } from '@jest/globals';
+import { mkdtemp, writeFile, rm } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
 
 beforeEach(() => {
   jest.resetModules();
@@ -16,6 +19,7 @@ const MANAGED_ENV_KEYS = [
   'AWS_REGION',
   'AWS_ACCESS_KEY_ID',
   'AWS_SECRET_ACCESS_KEY',
+  'AWS_SES_CREDENTIALS_FILE',
   'SMTP_HOST',
   'SMTP_PORT',
   'SMTP_USER',
@@ -318,6 +322,202 @@ describe('SES transport', () => {
         expect(String(arg)).not.toContain('johndoe@example.com');
       }
     }
+  });
+});
+
+describe('SES credentials file provider', () => {
+  const FAKE_ACCESS_KEY = 'ASIAFAKEACCESSKEYID01';
+  const FAKE_SECRET = 'fakeSecretAccessKeyValue0000000000000000000';
+  const FAKE_TOKEN = 'fakeSessionTokenValue00000000000000000000000000';
+  let credDir;
+  let credPath;
+
+  const expiresIn = (ms) => new Date(Date.now() + ms).toISOString();
+  const futureExpiration = () => expiresIn(3600 * 1000);
+  const writeCredFile = async (body) => {
+    await writeFile(credPath, body);
+  };
+  const validDoc = (overrides = {}) =>
+    JSON.stringify({
+      Version: 1,
+      AccessKeyId: FAKE_ACCESS_KEY,
+      SecretAccessKey: FAKE_SECRET,
+      SessionToken: FAKE_TOKEN,
+      Expiration: futureExpiration(),
+      ...overrides,
+    });
+  // Every logger call in every test must stay free of the secret values.
+  const assertNoSecrets = (loggerSpy) => {
+    for (const call of [
+      ...loggerSpy.info.mock.calls,
+      ...loggerSpy.warn.mock.calls,
+      ...loggerSpy.error.mock.calls,
+      ...loggerSpy.debug.mock.calls,
+    ]) {
+      for (const arg of call) {
+        expect(String(arg)).not.toContain(FAKE_ACCESS_KEY);
+        expect(String(arg)).not.toContain(FAKE_SECRET);
+        expect(String(arg)).not.toContain(FAKE_TOKEN);
+      }
+    }
+  };
+
+  beforeEach(async () => {
+    credDir = await mkdtemp(join(tmpdir(), 'faucet-ses-creds-'));
+    credPath = join(credDir, 'credentials.json');
+  });
+
+  afterEach(async () => {
+    await rm(credDir, { recursive: true, force: true });
+  });
+
+  it('reads the file and returns credentials with a Date expiration', async () => {
+    const { mail } = await loadMail();
+    await writeCredFile(validDoc());
+    const provider = mail.createJsonFileCredentialsProvider(credPath);
+    const credentials = await provider();
+    expect(credentials).toEqual({
+      accessKeyId: FAKE_ACCESS_KEY,
+      secretAccessKey: FAKE_SECRET,
+      sessionToken: FAKE_TOKEN,
+      expiration: expect.any(Date),
+    });
+    // SDK v3 refreshes ~5 min before this Date; it must carry the exact instant.
+    expect(credentials.expiration.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('re-reads the file on every call so a rotated token is picked up', async () => {
+    const { mail } = await loadMail();
+    await writeCredFile(validDoc());
+    const provider = mail.createJsonFileCredentialsProvider(credPath);
+
+    const first = await provider();
+    const rotatedAccessKey = 'ASIAROTATEDACCESSKEY01';
+    await writeCredFile(validDoc({ AccessKeyId: rotatedAccessKey }));
+    const second = await provider();
+
+    expect(first.accessKeyId).toBe(FAKE_ACCESS_KEY);
+    expect(second.accessKeyId).toBe(rotatedAccessKey);
+    expect(second.secretAccessKey).toBe(FAKE_SECRET);
+  });
+
+  it('errors clearly when the file is missing or unreadable', async () => {
+    const { mail } = await loadMail();
+    const provider = mail.createJsonFileCredentialsProvider(credPath);
+    await expect(provider()).rejects.toThrow(
+      `SES credentials file ${credPath} could not be read (ENOENT)`
+    );
+  });
+
+  it('errors clearly on invalid JSON, missing fields, and bad or expired Expiration', async () => {
+    const { mail } = await loadMail();
+    const provider = mail.createJsonFileCredentialsProvider(credPath);
+
+    await writeCredFile('<html>not json</html>');
+    await expect(provider()).rejects.toThrow(
+      `SES credentials file ${credPath} is not valid JSON`
+    );
+
+    await writeCredFile(
+      JSON.stringify({ Version: 1, AccessKeyId: FAKE_ACCESS_KEY })
+    );
+    await expect(provider()).rejects.toThrow(
+      `SES credentials file ${credPath} is missing fields: SecretAccessKey, SessionToken, Expiration`
+    );
+
+    await writeCredFile(validDoc({ Expiration: 'not-a-timestamp' }));
+    await expect(provider()).rejects.toThrow(
+      `SES credentials file ${credPath} has an invalid Expiration`
+    );
+
+    await writeCredFile(validDoc({ Expiration: expiresIn(-60 * 1000) }));
+    await expect(provider()).rejects.toThrow(
+      `SES credentials file ${credPath} has an expired Expiration`
+    );
+  });
+
+  it('keeps credential values out of error messages and logs', async () => {
+    const { mail, loggerSpy } = await loadMail();
+    await writeCredFile(
+      JSON.stringify({ Version: 1, AccessKeyId: FAKE_ACCESS_KEY })
+    );
+    const provider = mail.createJsonFileCredentialsProvider(credPath);
+
+    await expect(provider()).rejects.not.toThrow(/fakeSecret|fakeSessionToken/);
+    await expect(provider()).rejects.toThrow(/missing fields/);
+    assertNoSecrets(loggerSpy);
+  });
+
+  it('wires the provider into the SESv2 client when AWS_SES_CREDENTIALS_FILE is set', async () => {
+    const { mail, loggerSpy } = await loadMail();
+    await writeCredFile(validDoc());
+
+    // A real SESv2Client so we can observe how the SDK resolves our provider
+    // offline: config.credentials stays the memoized provider function and is
+    // invoked lazily (on first send, then again ~5 min before expiration).
+    const credentials = mail.createJsonFileCredentialsProvider(credPath);
+    const { SESv2Client } = await import('@aws-sdk/client-sesv2');
+    const client = new SESv2Client({
+      region: 'us-east-1',
+      credentials,
+    });
+    const resolved = await (await client.config).credentials();
+    expect(resolved.accessKeyId).toBe(FAKE_ACCESS_KEY);
+    expect(resolved.secretAccessKey).toBe(FAKE_SECRET);
+    expect(resolved.sessionToken).toBe(FAKE_TOKEN);
+    expect(resolved.expiration).toEqual(expect.any(Date));
+
+    // The transport logs the file path (not contents) when it is in effect.
+    // loadMail()'s import itself logs the first "Mail transport: ses" line
+    // (module-level transporter, default chain), so take the LAST one — ours.
+    mail.createSesTransport({
+      env: {
+        MAIL_FROM: 'noreply@steemit.com',
+        AWS_SES_CREDENTIALS_FILE: credPath,
+      },
+      sesClient: makeFakeSesClient(),
+    });
+    const sesLog = loggerSpy.info.mock.calls
+      .filter((call) => call[1] === 'Mail transport: ses')
+      .pop();
+    expect(sesLog[0].credentialsFile).toBe(credPath);
+    assertNoSecrets(loggerSpy);
+  });
+
+  it('does not mention a credentials file when AWS_SES_CREDENTIALS_FILE is unset', async () => {
+    const { mail, loggerSpy } = await loadMail();
+    mail.createSesTransport({
+      env: { MAIL_FROM: 'noreply@steemit.com' },
+      sesClient: makeFakeSesClient(),
+    });
+    const sesLogs = loggerSpy.info.mock.calls.filter(
+      (call) => call[1] === 'Mail transport: ses'
+    );
+    expect(sesLogs.length).toBeGreaterThan(0);
+    for (const [fields] of sesLogs) {
+      expect(fields.credentialsFile).toBeUndefined();
+    }
+  });
+
+  it('fails lazily at send time when the configured file is missing', async () => {
+    const { mail } = await loadMail();
+    const transport = mail.createSesTransport({
+      env: {
+        MAIL_FROM: 'noreply@steemit.com',
+        AWS_SES_CREDENTIALS_FILE: join(credDir, 'not-written-yet.json'),
+      },
+    });
+    // Creating the transport must not throw or read anything (the host
+    // refresher may not have produced the file yet); the provider is only
+    // consulted when the client resolves credentials for a send.
+    await expect(
+      transport.sendMail({
+        from: 'noreply@steemit.com',
+        to: 'johndoe@example.com',
+        subject: 'subject',
+        text: 'body',
+      })
+    ).rejects.toThrow('could not be read');
   });
 });
 

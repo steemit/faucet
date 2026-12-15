@@ -110,6 +110,30 @@ and rollback.
 - **`AWS_REGION`** (optional, default: `us-east-1`)
   - AWS region for the SES endpoint
 
+- **`AWS_SES_CREDENTIALS_FILE`** (optional)
+  - Path to a JSON file holding short-lived SES credentials; when set, the
+    SDK uses it instead of the default credential chain
+  - The file is re-read automatically before the token in it expires, so a
+    host-side refresher can rotate it without restarting the app
+  - Expected schema (`Version` must be `1`, `Expiration` is ISO-8601 UTC —
+    the same shape the AWS CLI `credential_process` uses):
+
+    ```json
+    {
+      "Version": 1,
+      "AccessKeyId": "ASIA...",
+      "SecretAccessKey": "...",
+      "SessionToken": "...",
+      "Expiration": "2026-12-22T12:00:00Z"
+    }
+    ```
+
+  - In production this file is written by the EB prebuild hook
+    (`07-setup-ses-creds.sh`, which runs `sts:AssumeRole` to a SES-only role)
+    and mounted read-only into the container (IN-1837, for hosts running with
+    IMDSv2 hop limit 1, where the container cannot reach IMDS itself)
+  - Never point it at a file with static long-lived keys — see the note below
+
 - **AWS credentials**
   - Never set `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` for this app
   - Credentials are resolved by the AWS SDK default chain; in production this
