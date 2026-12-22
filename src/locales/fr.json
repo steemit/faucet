@@ -165,5 +165,7 @@
   "must_download": "Assurez-vous que vous avez téléchargé et sauvegardé",
   "welcome_page_go_to_wallet": "Aller sur le portefeuille",
   "error_api_insert_user_into_db_failed": "Insertion des données de l'utilisateur échouée",
-  "insufficient_places": "Places insuffisantes"
+  "insufficient_places": "Places insuffisantes",
+  "account_creation_disabled_title": "Création de compte temporairement désactivée",
+  "account_creation_disabled_message": "L'inscription de nouveaux comptes est temporairement indisponible en raison d'une maintenance. Veuillez réessayer plus tard."
 }

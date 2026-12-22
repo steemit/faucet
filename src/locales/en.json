@@ -173,5 +173,7 @@
   "error_api_insert_user_into_db_failed": "User data inserts failed",
   "insufficient_places": "Insufficient Places",
   "success_email_code_sent": "Email code sent",
-  "success_phone_code_sent": "Phone code sent"
+  "success_phone_code_sent": "Phone code sent",
+  "account_creation_disabled_title": "Account creation temporarily disabled",
+  "account_creation_disabled_message": "Account registration is temporarily unavailable due to maintenance. Please try again later."
 }
