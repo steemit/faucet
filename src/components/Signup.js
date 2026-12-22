@@ -28,6 +28,9 @@ const Signup = ({ logCheckpoint }) => {
   const user = useSelector((state) => state.user);
   const { locale, steps, step } = app;
   const { countryCode, referrer, trackingId, token, username, password } = user;
+  const isAccountCreationDisabled =
+    typeof window !== 'undefined' &&
+    window.config?.REACT_DISABLE_ACCOUNT_CREATION === 'true';
 
   const languageItems = [
     {
@@ -42,6 +45,10 @@ const Signup = ({ logCheckpoint }) => {
 
   // init state
   useEffect(() => {
+    if (isAccountCreationDisabled) {
+      return;
+    }
+
     const updateActivityTag = () => {
       const cookieName = app.activityCookieName;
       const expiresTime = app.activityCookieExpiresTime;
@@ -83,7 +90,13 @@ const Signup = ({ logCheckpoint }) => {
     dispatch(guessCountryCode());
     updateActivityTag();
     setFingerprint(JSON.stringify(getFingerprint()));
-  }, [dispatch, app.activityCookieName, app.activityCookieExpiresTime, trackingId]);
+  }, [
+    dispatch,
+    app.activityCookieName,
+    app.activityCookieExpiresTime,
+    trackingId,
+    isAccountCreationDisabled,
+  ]);
 
   const handleSavePassword = (password) => {
     dispatch(setPassword(password));
@@ -120,7 +133,7 @@ const Signup = ({ logCheckpoint }) => {
               id="logo"
               aria-label="logo"
             />
-            {step !== 'finish' && (
+            {!isAccountCreationDisabled && step !== 'finish' && (
               // step !== 'checkYourEmail' &&
               <div className="Signup__steps">
                 <div
@@ -147,88 +160,103 @@ const Signup = ({ logCheckpoint }) => {
             )}
           </div>
 
-          {step === 'signupOptions' && (
-            <div>
-              <SignupOptions
-                logCheckpoint={logCheckpoint}
-                referrer={referrer || undefined}
-                pending_claimed_accounts={pendingClaimedAccounts}
-                setStep={(stepName) => dispatch(setStep(stepName))}
-              />
-            </div>
-          )}
-          {step === 'userInfo' && (
-            <div>
-              <UserInfo
-                countryCode={countryCode}
-                locale={locale}
-                logCheckpoint={logCheckpoint}
-                setStep={(stepName) => dispatch(setStep(stepName))}
-                messageApi={messageApi}
-              />
-            </div>
-          )}
-          {step === 'savePassword' && (
-            <div>
+          {isAccountCreationDisabled ? (
+            <div className="form-content">
               <h1>
-                <FormattedMessage id="save_password" />
-              </h1>
-              <p className="text" style={{ marginBottom: '16px' }}>
-                <FormattedMessage id="save_password_text" />
-              </p>
-              <SavePassword
-                handleSavePassword={handleSavePassword}
-                messageApi={messageApi}
-                setStep={(stepName) => dispatch(setStep(stepName))}
-              />
-            </div>
-          )}
-          {step === 'createAccount' && (
-            <div>
-              <h1>
-                <FormattedMessage id="confirmPassword" />
+                <FormattedMessage id="account_creation_disabled_title" />
               </h1>
               <p className="text">
-                <FormattedMessage id="confirm_password" />
+                <FormattedMessage id="account_creation_disabled_message" />
               </p>
-              <p
-                className="text"
-                style={{
-                  marginBottom: '0.875rem',
-                }}
-              >
-                <FormattedMessage id="master_password" />
-              </p>
-              <CreateAccount
-                logCheckpoint={logCheckpoint}
-                fingerprint={fingerprint}
-                tracking_id={trackingId}
-                locale={locale}
-                token={token}
-                setStep={(stepName) => dispatch(setStep(stepName))}
-                goBack={() => dispatch(setStep('savePassword'))}
-                messageApi={messageApi}
-                username={username}
-                password={password}
-              />
             </div>
-          )}
-          {step === 'finish' && (
-            <div className="form-content">
-              <Finish
-                username={username}
-                password={password}
-                messageApi={messageApi}
-              />
-            </div>
+          ) : (
+            <>
+              {step === 'signupOptions' && (
+                <div>
+                  <SignupOptions
+                    logCheckpoint={logCheckpoint}
+                    referrer={referrer || undefined}
+                    pending_claimed_accounts={pendingClaimedAccounts}
+                    setStep={(stepName) => dispatch(setStep(stepName))}
+                  />
+                </div>
+              )}
+              {step === 'userInfo' && (
+                <div>
+                  <UserInfo
+                    countryCode={countryCode}
+                    locale={locale}
+                    logCheckpoint={logCheckpoint}
+                    setStep={(stepName) => dispatch(setStep(stepName))}
+                    messageApi={messageApi}
+                  />
+                </div>
+              )}
+              {step === 'savePassword' && (
+                <div>
+                  <h1>
+                    <FormattedMessage id="save_password" />
+                  </h1>
+                  <p className="text" style={{ marginBottom: '16px' }}>
+                    <FormattedMessage id="save_password_text" />
+                  </p>
+                  <SavePassword
+                    handleSavePassword={handleSavePassword}
+                    messageApi={messageApi}
+                    setStep={(stepName) => dispatch(setStep(stepName))}
+                  />
+                </div>
+              )}
+              {step === 'createAccount' && (
+                <div>
+                  <h1>
+                    <FormattedMessage id="confirmPassword" />
+                  </h1>
+                  <p className="text">
+                    <FormattedMessage id="confirm_password" />
+                  </p>
+                  <p
+                    className="text"
+                    style={{
+                      marginBottom: '0.875rem',
+                    }}
+                  >
+                    <FormattedMessage id="master_password" />
+                  </p>
+                  <CreateAccount
+                    logCheckpoint={logCheckpoint}
+                    fingerprint={fingerprint}
+                    tracking_id={trackingId}
+                    locale={locale}
+                    token={token}
+                    setStep={(stepName) => dispatch(setStep(stepName))}
+                    goBack={() => dispatch(setStep('savePassword'))}
+                    messageApi={messageApi}
+                    username={username}
+                    password={password}
+                  />
+                </div>
+              )}
+              {step === 'finish' && (
+                <div className="form-content">
+                  <Finish
+                    username={username}
+                    password={password}
+                    messageApi={messageApi}
+                  />
+                </div>
+              )}
+            </>
           )}
         </div>
         <div
           className={`Signup__icons ${
-            step === 'signupOptions' ? 'username-icons' : ''
+            isAccountCreationDisabled || step === 'signupOptions'
+              ? 'username-icons'
+              : ''
           }`}
         >
-          {step === 'signupOptions' && (
+          {(isAccountCreationDisabled || step === 'signupOptions') && (
             <div>
               <h3>
                 <FormattedMessage id="signup_username_right_title" />
@@ -243,7 +271,7 @@ const Signup = ({ logCheckpoint }) => {
               </p>
             </div>
           )}
-          {step === 'userInfo' && (
+          {!isAccountCreationDisabled && step === 'userInfo' && (
             <img
               src="/img/signup-options.svg"
               id="signup-options"
@@ -251,7 +279,7 @@ const Signup = ({ logCheckpoint }) => {
               alt="signup-options"
             />
           )}
-          {step === 'signupOptions' && (
+          {(isAccountCreationDisabled || step === 'signupOptions') && (
             <img
               src="/img/signup-username.png"
               id="signup-username"
@@ -259,15 +287,16 @@ const Signup = ({ logCheckpoint }) => {
               alt="signup-username"
             />
           )}
-          {(step === 'savePassword' || step === 'createAccount') && (
-            <object
-              data="img/signup-password.svg"
-              type="image/svg+xml"
-              id="signup-password"
-              aria-label="signup-password"
-            />
-          )}
-          {step === 'finish' && (
+          {!isAccountCreationDisabled &&
+            (step === 'savePassword' || step === 'createAccount') && (
+              <object
+                data="img/signup-password.svg"
+                type="image/svg+xml"
+                id="signup-password"
+                aria-label="signup-password"
+              />
+            )}
+          {!isAccountCreationDisabled && step === 'finish' && (
             <object
               data="img/signup-email-confirmation.svg"
               type="image/svg+xml"
